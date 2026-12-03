@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # Local settings: no secret key, database or Redis needed (see config/settings.py).
+      # Local settings: no secret key needed (see config/settings.py).
       DJANGO_DEBUG: "1"
     steps:
       - uses: actions/checkout@v5

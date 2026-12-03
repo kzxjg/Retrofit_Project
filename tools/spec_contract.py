@@ -13,15 +13,15 @@ import os
 import sys
 
 sys.path.insert(0, os.getcwd())
-os.environ["DJANGO_DEBUG"] = "1"  # local settings: no secret key or database needed
+os.environ["DJANGO_DEBUG"] = "1" 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 
-import django  # noqa: E402
+import django 
 
 django.setup()
 
-from recommendations.formspec import public_spec, validate  # noqa: E402
-from recommendations.logic import build_report  # noqa: E402
+from app.formspec import public_spec, validate  
+from app.logic import build_report 
 
 
 def check(answers):

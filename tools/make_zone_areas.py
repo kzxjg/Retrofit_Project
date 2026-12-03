@@ -7,7 +7,7 @@ Run it from the Retrofit folder:
     python tools/make_zone_areas.py --hot2000 zones.geojson  # real areas from NRCan's HOT2000 map
 
 APPROXIMATE areas: each point of Canada is given the zone of the nearest city that the
-zone lists in recommendations/formspec.py. This is an illustration, not a boundary.
+zone lists in app/formspec.py. This is an illustration, not a boundary.
 
 REAL areas: the HOT2000 climate map holds many small areas, each with an annual HDD18
 value. Each area goes into the zone whose range contains its value, and the areas of one
@@ -18,7 +18,7 @@ It has 403 areas and the service returns at most 1000 per request, so one reques
 
     curl -o zones.geojson "https://maps-cartes.services.geo.ca/server_serveur/rest/services/NRCan/Carte_climatique_HOT2000_Climate_Map_EN/MapServer/1/query?where=1%3D1&outFields=Name,Prov,HDD_Below_18C&outSR=4326&f=geojson"
 
-The zone ranges and the city lists come from recommendations/formspec.py, so change them there.
+The zone ranges and the city lists come from app/formspec.py, so change them there.
 """
 import argparse
 import json
@@ -33,7 +33,7 @@ from shapely.geometry import MultiPoint, MultiPolygon, Point, shape
 from shapely.ops import transform, unary_union
 
 sys.path.insert(0, os.getcwd())
-from recommendations.formspec import ZONES, zone_for_hdd  # noqa: E402
+from app.formspec import ZONES, zone_for_hdd  # noqa: E402
 
 # Pinned to the commit of release v5.1.2 so the input cannot change under us (a branch like
 # "master" can). To update, pick a newer release's commit hash on GitHub.
@@ -198,7 +198,7 @@ HEADER = """\
 // The areas are drawn in the same 760 x 654 frame as the provinces in provinceData.ts.
 
 export type ZoneArea = {
-  id: string // matches the zone id in recommendations/formspec.py, e.g. "zone7a"
+  id: string // matches the zone id in app/formspec.py, e.g. "zone7a"
   label: string
   hdd: string // heating degree-day range, for the legend
   d: string // SVG path

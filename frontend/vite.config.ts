@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config'
 
 // Content-Security-Policy for the built page: only this site's own scripts, styles, fonts and images
 // may load. It is added at build time only, because the dev server injects inline scripts for hot
-// reload that a strict policy would block. On AWS, send the same policy as a CloudFront header too
+// reload that a strict policy would block. Have whatever serves the page send the same policy as a header too
 // (a <meta> policy cannot set frame-ancestors).
 function contentSecurityPolicy(apiUrl: string): Plugin {
   const connect = ["'self'"]

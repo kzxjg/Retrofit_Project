@@ -87,19 +87,12 @@ def edit_idf(excel_path, idf_file):
         print(f"{n}/{len(combos)} {name}")
 
 
-def apply_idf_combinations(excel_path, idf_file):
-    """
-    Apply the combinations of retrofit options from the Excel file to the IDF file.
-    This function is a wrapper for edit_idf to be used in other scripts or modules.
-    """
-    edit_idf(excel_path, idf_file)
-
 
 if __name__ == "__main__":
     excel_path = sys.argv[1]
     idf_files = Path(sys.argv[2])
     #Loop through the folders in excel and idf_file 
     for idf in idf_files.glob("*.idf"): 
-        apply_idf_combinations(excel_path, idf)
-    # apply_idf_combinations(excel_path, idf_files)
+        edit_idf(excel_path, idf)
+    # edit_idf(excel_path, idf_files)
     

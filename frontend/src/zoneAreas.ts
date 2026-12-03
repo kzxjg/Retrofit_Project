@@ -2,7 +2,7 @@
 // The areas are drawn in the same 760 x 654 frame as the provinces in provinceData.ts.
 
 export type ZoneArea = {
-  id: string // matches the zone id in recommendations/formspec.py, e.g. "zone7a"
+  id: string // matches the zone id in app/formspec.py, e.g. "zone7a"
   label: string
   hdd: string // heating degree-day range, for the legend
   d: string // SVG path

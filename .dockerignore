@@ -5,7 +5,7 @@
 !manage.py
 !gunicorn.conf.py
 !config/
-!recommendations/
+!app/
 
 **/__pycache__
 **/*.py[cod]

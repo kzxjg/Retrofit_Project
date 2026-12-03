@@ -6,7 +6,7 @@ from django.test.runner import DiscoverRunner
 class QuietLogRunner(DiscoverRunner):
     """Keeps the console log handler quiet while tests run.
 
-    The app logs to the console (CloudWatch picks it up on AWS), so without this
+    The app logs to the console, so without this
     every refused request in the tests would print a warning. Loggers still run,
     so assertLogs works; only the console output is silenced.
     """

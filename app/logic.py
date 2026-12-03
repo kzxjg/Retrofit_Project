@@ -15,7 +15,7 @@ HEATING_SHARE = 0.70
 COOLING_SHARE = 0.10
 CARBON_T_PER_KWH = 0.00020
 
-# Package costs below are for this floor area and scale with it.
+
 REFERENCE_AREA_M2 = 180
 INCENTIVE_SHARE = 0.10  # illustrative; eligibility must be verified against official programs
 

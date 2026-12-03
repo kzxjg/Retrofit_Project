@@ -22,7 +22,7 @@ except ImportError:  # pragma: no cover - depends on what is installed
 else:
     from tools import make_zone_areas
 
-from recommendations.formspec import ZONES
+from app.formspec import ZONES
 
 REPO = Path(__file__).resolve().parent.parent
 

@@ -2,9 +2,6 @@ from dataclasses import dataclass
 
 from .formspec import NOT_SURE
 
-# Which representative modelled house (archetype) a home is compared with. Only the questions the
-# form asks are used: building form and construction period.
-# PLACEHOLDER WEIGHTS AND ARCHETYPES: replace with the real archetype library and its weights.
 WEIGHTS = {
     "building_form": 5,
     "year_of_construction": 4,
@@ -49,7 +46,7 @@ class BaselineMatch:
     archetype_id: str
     idf_file: str
     profile: dict
-    confidence: float  # share of the weighted questions that matched (unanswered count half)
+    confidence: float  
     mismatched: list
 
 

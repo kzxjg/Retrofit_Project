@@ -1,5 +1,5 @@
 // Browser tests: the BUILT page (with its Content-Security-Policy) in real Chromium, talking to a
-// real Django through the `vite preview` proxy, the same one-address setup as on AWS.
+// real Django through the `vite preview` proxy, the same one-address setup as in production.
 //
 //   npx playwright install chromium   # once
 //   npm run e2e

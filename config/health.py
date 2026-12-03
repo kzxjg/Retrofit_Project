@@ -6,10 +6,10 @@ HEALTH_PATH = "/api/health"
 class HealthCheckMiddleware:
     """Answers GET/HEAD /api/health before the host check.
 
-    An AWS load balancer checks each container at its private IP address (for
-    example Host: 10.0.1.23), which is not in ALLOWED_HOSTS, so the normal host
-    check would answer 400 and the load balancer would never send traffic. The
-    reply says only {"status": "ok"}, so answering it for any host leaks nothing.
+    The container's own health check (Dockerfile) asks for Host: 127.0.0.1,
+    which need not be in ALLOWED_HOSTS, so the normal host check would answer
+    400 and the container would be marked unhealthy. The reply says only
+    {"status": "ok"}, so answering it for any host leaks nothing.
 
     It sits after SecurityMiddleware, XFrameOptionsMiddleware and the CSP
     middleware so the reply still carries their headers, and before

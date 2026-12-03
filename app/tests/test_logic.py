@@ -3,12 +3,12 @@ to (baseline.py): weights, package ranking, budget flags and archetype matching.
 
 from django.test import SimpleTestCase
 
-from .baseline import ARCHETYPES, WEIGHTS, match_baseline
-from .formspec import (
+from ..baseline import ARCHETYPES, WEIGHTS, match_baseline
+from ..formspec import (
     ADVANCED_MODE, BUILDING_FORMS, CRITERIA_IDS, NOT_SURE, PRIORITY_OPTIONS, SECONDARY_OPTIONS,
     SIMPLE_MODE, YEAR_OPTIONS,
 )
-from .logic import (
+from ..logic import (
     PACKAGES, PRIORITY_WEIGHTS, REFERENCE_AREA_M2, SECONDARY_CRITERION, SECONDARY_SHARE, build_report,
     criterion_weights, score,
 )

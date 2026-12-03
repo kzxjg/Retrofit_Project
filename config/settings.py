@@ -19,8 +19,6 @@ from django.core.management.utils import get_random_secret_key
 from django.utils.csp import CSP
 from django_ratelimit.core import _split_rate
 
-from .database import database_config
-
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -56,19 +54,8 @@ DEBUG = _env_bool("DJANGO_DEBUG", False)
 
 # A copied local .env must not silently disable every production guard inside a
 # container. Development convenience (DEBUG) and production posture are separate.
-_AWS_RUNTIME_VARS = (
-    "AWS_EXECUTION_ENV",
-    "ECS_CONTAINER_METADATA_URI",
-    "ECS_CONTAINER_METADATA_URI_V4",
-    "AWS_APP_RUNNER_ENVIRONMENT",
-)
-# The image itself sets DJANGO_IN_CONTAINER=1 (Dockerfile), so the guard holds on
-# any host that runs it, not only on AWS; the AWS variables also cover an image
-# built some other way.
-_IN_CONTAINER = _env_bool("DJANGO_IN_CONTAINER", False) or any(
-    os.environ.get(name) for name in _AWS_RUNTIME_VARS
-)
-if DEBUG and _IN_CONTAINER:
+# The image sets DJANGO_IN_CONTAINER=1 (Dockerfile), so the guard holds on any host.
+if DEBUG and _env_bool("DJANGO_IN_CONTAINER", False):
     if not _env_bool("DJANGO_ALLOW_DEBUG_IN_CONTAINER", False):
         raise ImproperlyConfigured(
             "DJANGO_DEBUG=1 is refused inside a container because it turns off "
@@ -91,16 +78,14 @@ elif not DEBUG and _weak_secret_key(SECRET_KEY):
         "characters (see .env.example for how to generate one)."
     )
 
-# The public hostname(s) visitors use. Before there is a domain, that is the
-# CloudFront one (d1234abcd.cloudfront.net); add the real domain later, comma-
-# separated (DEPLOY.md lists the steps). Load balancer health checks need no entry.
+# The public hostname(s) visitors use, comma-separated. The health check needs no entry.
 _hosts = [host.strip() for host in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if host.strip()]
 if not _hosts and not DEBUG:
     # Without it every request but the health check would get 400 while the
-    # load balancer still reported the app healthy. Fail loudly instead.
+    # container still reported itself healthy. Fail loudly instead.
     raise ImproperlyConfigured(
-        "DJANGO_ALLOWED_HOSTS must be set when DJANGO_DEBUG is false, e.g. to the "
-        "CloudFront address d1234abcd.cloudfront.net until there is a domain."
+        "DJANGO_ALLOWED_HOSTS must be set when DJANGO_DEBUG is false, e.g. to "
+        "retrofit.example.com or localhost."
     )
 ALLOWED_HOSTS = _hosts or ["localhost", "127.0.0.1", "[::1]"]
 for _host in ALLOWED_HOSTS:
@@ -123,7 +108,7 @@ CSRF_TRUSTED_ORIGINS = [
 # tables, middleware and cookie surface for no feature.
 INSTALLED_APPS = [
     'django.contrib.staticfiles',
-    'recommendations',
+    'app',
 ]
 
 MIDDLEWARE = [
@@ -132,8 +117,6 @@ MIDDLEWARE = [
     'django.middleware.csp.ContentSecurityPolicyMiddleware',
     # Must stay above CommonMiddleware (the host check); see config/health.py.
     'config.health.HealthCheckMiddleware',
-    # Health checks return above this line, so an ALB can still check the task.
-    'config.origin_verify.OriginVerifyMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
 ]
@@ -163,8 +146,7 @@ SECURE_CSP = {
 # Per-IP limit on POST /api/recommend (django-ratelimit). Counts live in the
 # default cache (below).
 RECOMMEND_RATE_LIMIT = os.environ.get('DJANGO_RECOMMEND_RATE_LIMIT', '').strip() or '30/m'
-# Checked here because a rate django-ratelimit cannot read makes it fail on every request, and
-# views.over_rate_limit() would then let everything through as if the cache were down.
+# Checked here because a rate django-ratelimit cannot read would make every request fail.
 # Format: requests/period, e.g. 30/m, 500/h or 10/5m (s, m, h or d). A zero multiplier
 # (30/0m) must be refused too: django-ratelimit treats "0" as a truthy multiplier and
 # computes ts % 0, which raises ZeroDivisionError on every request.
@@ -185,47 +167,14 @@ if _rate_count < 1 or _rate_seconds < 1:
         "DJANGO_RECOMMEND_RATE_LIMIT must allow at least one request in a period longer than zero."
     )
 
-# The cache holds the rate-limit counts. On AWS, point it at ElastiCache (Redis
-# or Valkey). Production requires a shared rediss:// cache (TLS): per-process
-# memory would multiply the limit by the number of workers and reset it on every
-# recycle, so startup fails instead. Local development may use plain redis:// or
-# no cache at all; `check --deploy` warns about the latter.
-REDIS_URL = os.environ.get('DJANGO_REDIS_URL', '').strip()
-if REDIS_URL:
-    if not REDIS_URL.startswith(('redis://', 'rediss://')):
-        raise ImproperlyConfigured("DJANGO_REDIS_URL must start with redis:// or rediss://.")
-    if not DEBUG and not REDIS_URL.startswith('rediss://'):
-        raise ImproperlyConfigured("DJANGO_REDIS_URL must use rediss:// (TLS) in production.")
-    CACHES = {
-        'default': {
-            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
-            'LOCATION': REDIS_URL,
-            'KEY_PREFIX': 'retrofit',
-            # Give up quickly if Redis is unreachable instead of holding a sync worker
-            # open for seconds per request. The local fallback in views.py then limits
-            # traffic per process until Redis recovers.
-            'OPTIONS': {'socket_connect_timeout': 0.25, 'socket_timeout': 0.25},
-        },
-    }
-else:
-    if not DEBUG:
-        # Per-process LocMem counts multiply the effective limit by the number of
-        # workers and reset on every recycle, so production must fail closed.
-        raise ImproperlyConfigured(
-            "DJANGO_REDIS_URL must be set when DJANGO_DEBUG is false: rate-limit "
-            "counts must be shared by every worker and container."
-        )
-    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
-
-# How many trusted proxies sit in front of Django and append to X-Forwarded-For.
-# 0: clients connect directly, so rate-limit on REMOTE_ADDR. 1: behind an ALB.
-# 2: CloudFront in front of an ALB. Too high lets clients fake their address;
-# too low (0 behind a proxy) puts every user in one shared allowance.
-TRUSTED_PROXY_COUNT = _env_int('DJANGO_TRUSTED_PROXY_COUNT', 0)
+# The cache holds the rate-limit counts, in each process's own memory. Each
+# gunicorn worker counts on its own, so a visitor gets up to GUNICORN_WORKERS
+# times the limit, and counts reset when a worker restarts.
+CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
 
 if not DEBUG:
     SECURE_SSL_REDIRECT = _env_bool('DJANGO_SECURE_SSL_REDIRECT', True)
-    # Load balancer health checks arrive over plain HTTP; see config/health.py.
+    # The container's health check arrives over plain HTTP; see config/health.py.
     SECURE_REDIRECT_EXEMPT = [r'^api/health$']
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
@@ -233,53 +182,11 @@ if not DEBUG:
     if SECURE_HSTS_SECONDS:
         SECURE_HSTS_INCLUDE_SUBDOMAINS = True
         SECURE_HSTS_PRELOAD = True
-    # Only trust a proxy's "this was HTTPS" header when the app is actually behind
-    # a trusted AWS ALB/CloudFront proxy. Do not enable this for a directly exposed app.
-    # Which header: X-Forwarded-Proto (set by the ALB) normally. Use
-    # CloudFront-Forwarded-Proto when CloudFront reaches the ALB over plain HTTP,
-    # as it must before there is a domain to get the ALB a certificate for; the
-    # ALB then says "http" and only CloudFront knows the visitor used HTTPS.
-    if _env_bool('DJANGO_TRUST_PROXY_HEADERS', False):
-        _proto_header = os.environ.get('DJANGO_PROXY_SSL_HEADER', '').strip() or 'X-Forwarded-Proto'
-        if _proto_header.lower() not in {'x-forwarded-proto', 'cloudfront-forwarded-proto'}:
-            raise ImproperlyConfigured(
-                "DJANGO_PROXY_SSL_HEADER must be X-Forwarded-Proto or CloudFront-Forwarded-Proto."
-            )
-        SECURE_PROXY_SSL_HEADER = ('HTTP_' + _proto_header.upper().replace('-', '_'), 'https')
-
-# A secret CloudFront adds to every origin request. When set, requests without
-# it are refused before reaching a view, so a client that reaches the ALB
-# directly cannot forge X-Forwarded-For or CloudFront-Forwarded-Proto. The
-# health check is answered before this middleware and needs no secret.
-ORIGIN_VERIFY_SECRET = os.environ.get('DJANGO_ORIGIN_VERIFY_SECRET', '').strip()
-if ORIGIN_VERIFY_SECRET and len(ORIGIN_VERIFY_SECRET) < 16:
-    raise ImproperlyConfigured(
-        "DJANGO_ORIGIN_VERIFY_SECRET must be at least 16 random characters."
-    )
-ORIGIN_VERIFY_HEADER = 'X-Origin-Verify'
-# Trusting proxy headers without the secret lets anyone who reaches the app (or the
-# ALB) directly write X-Forwarded-For and the HTTPS header themselves, so production
-# refuses to start that way instead of only warning in `check --deploy` (W003).
-# The opt-out is for a topology where the network alone guarantees the path, such
-# as an ALB with no CloudFront whose tasks accept traffic only from that ALB.
-if (
-    not DEBUG
-    and not ORIGIN_VERIFY_SECRET
-    and (TRUSTED_PROXY_COUNT > 0 or globals().get('SECURE_PROXY_SSL_HEADER'))
-    and not _env_bool('DJANGO_ALLOW_PROXY_TRUST_WITHOUT_ORIGIN_SECRET', False)
-):
-    raise ImproperlyConfigured(
-        "DJANGO_ORIGIN_VERIFY_SECRET must be set when DJANGO_TRUST_PROXY_HEADERS=1 or "
-        "DJANGO_TRUSTED_PROXY_COUNT is above 0: without it a client that skips the proxy "
-        "can forge the headers the app trusts. If nothing but the trusted proxy can reach "
-        "the app, set DJANGO_ALLOW_PROXY_TRUST_WITHOUT_ORIGIN_SECRET=1 instead."
-    )
 
 
-# Logging: everything goes to standard output, where ECS, App Runner and
-# Elastic Beanstalk send it on to CloudWatch Logs. Without this, Django's
-# default sends production error tracebacks only by email to ADMINS (none are
-# set), so a 500 would leave no trace at all.
+# Logging: everything goes to standard output, where `docker logs` shows it.
+# Without this, Django's default sends production error tracebacks only by
+# email to ADMINS (none are set), so a 500 would leave no trace at all.
 LOG_LEVEL = os.environ.get('DJANGO_LOG_LEVEL', '').strip().upper() or 'INFO'
 if LOG_LEVEL not in {'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'}:
     raise ImproperlyConfigured("DJANGO_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL.")
@@ -321,10 +228,12 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
-# PostgreSQL when DJANGO_DB_NAME is set (required in production); SQLite
-# otherwise. See config/database.py and .env.example for the variables.
+# The app stores nothing yet; SQLite is here because Django and its test runner expect a database.
 DATABASES = {
-    'default': database_config(os.environ, DEBUG, BASE_DIR),
+    'default': {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db.sqlite3',
+    },
 }
 
 

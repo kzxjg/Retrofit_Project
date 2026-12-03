@@ -1,5 +1,5 @@
 // What happens to the year-built limit when the calendar turns over. The server moves its limit
-// forward on January 1 (recommendations/tests.py, test_limits_move_forward_on_new_year); this checks
+// forward on January 1 (app/tests/tests_submission.py, test_limits_move_forward_on_new_year); this checks
 // the page follows the server rather than its own clock.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fieldIssue } from './formLogic'

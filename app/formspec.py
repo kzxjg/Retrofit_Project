@@ -3,7 +3,7 @@ import math
 import re
 from datetime import date
 
-CURRENT_YEAR = date.today().year  # the import-time default; validate()/public_spec() use today
+CURRENT_YEAR = date.today().year  
 
 
 POSTAL_LETTERS = {
@@ -14,10 +14,7 @@ POSTAL_LETTERS = {
     "X": ["NT", "NU"], "Y": ["YT"],
 }
 
-# Climate zones that occur in each province or territory. Zones follow heating degree days, so a
-# province spans several; this is deliberately generous (a zone is allowed if any part of the
-# province falls in it) and exists to catch a postal code and zone that cannot belong together.
-# PLACEHOLDER: replace with the official province-by-zone table when it is available.
+
 PROVINCE_ZONES = {
     "BC": ["zone4", "zone5", "zone6", "zone7a", "zone7b", "zone8"],  
     "AB": ["zone6", "zone7a", "zone7b", "zone8"], 
@@ -34,7 +31,7 @@ PROVINCE_ZONES = {
     "NU": ["zone8"],
 }
 
-# [0-9], not \d: \d also matches non-Latin digits such as Arabic-Indic ones.
+#postal codes of canada
 POSTAL_RE = re.compile(r"[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z][0-9][ABCEGHJ-NPRSTV-Z][0-9]")
 
 
@@ -92,7 +89,6 @@ ZONES = [
 
 
 def zones_for_postal_letter(letter):
-    """Zone ids that can occur where a postal code starting with this letter is."""
     allowed = set()
     for province in POSTAL_LETTERS.get(letter, []):
         allowed.update(PROVINCE_ZONES[province])
@@ -110,8 +106,6 @@ def zone_for_hdd(hdd):
     raise ValueError(f"No zone covers {hdd} HDD18")
 
 
-# Construction periods the archetype library is organised by. Not asked directly: worked out
-# from the year the user types (see validate()).
 YEAR_RANGES = [
     {"label": "Pre 1941", "min": None, "max": 1940},
     {"label": "Generation 1 (1941 - 1996)", "min": 1941, "max": 1996},
@@ -207,17 +201,12 @@ FIELD_BY_ID = {field["id"]: field for field in FIELDS}
 
 MAX_ANSWERS = 100
 MAX_ERRORS = 20
-# Used with fullmatch: with match(), "$" would also accept a trailing newline.
+
 SAFE_KEY_RE = re.compile(r"[a-z][a-z0-9_]{0,49}")
 
 
-#returns the JSON so the frontend can build off it 
-def public_spec():
-    """A per-request copy, so no caller can mutate the shared form definition.
 
-    The copy also carries the current calendar year without writing into
-    SECTIONS or FIELD_BY_ID.
-    """
+def public_spec():
     sections = copy.deepcopy(SECTIONS)
     for section in sections:
         for field in section["fields"]:
@@ -226,11 +215,9 @@ def public_spec():
     return {"sections": sections}
 
 
-# Far beyond any real answer. Python ints have no size limit, and one too big to
-# turn into a float would crash float() and math.isfinite().
+
 MAX_MAGNITUDE = 10**15
 
-#Checks that a value is a real finite number. Rejects booleans infinity and Nan values.
 def _is_number(value):
     if isinstance(value, bool):
         return False
@@ -274,7 +261,7 @@ def validate(data):
         if ftype == "text":
             if not isinstance(value, str):
                 err(fid, f"{label} must be text.")
-            else:  # every text question is a postal code (tests.py checks there is no other kind)
+            else:  
                 cleaned = re.sub(r"\s+", "", value).upper()
                 if not POSTAL_RE.fullmatch(cleaned):
                     err(fid, "Enter a valid Canadian postal code, e.g. N9A 1A1.")
@@ -292,12 +279,12 @@ def validate(data):
                 err(fid, f"{label} must be a number.")
                 continue
             if field.get("integer") and not isinstance(value, int):
-                err(fid, f"{label} must be a whole number, without a decimal point.")  # 1985.0 and 2e3 too
+                err(fid, f"{label} must be a whole number, without a decimal point.")  
                 continue
-            value = value + 0  # -0.0 becomes 0.0
+            value = value + 0  
             lo, hi = field.get("min"), field.get("max")
             if fid == "year_built":
-                hi = date.today().year  # never mutate the shared spec for a calendar rollover
+                hi = date.today().year  
             if (lo is not None and value < lo) or (hi is not None and value > hi):
                 err(fid, f"{label} is outside the allowed range ({lo} to {hi}).")
                 continue

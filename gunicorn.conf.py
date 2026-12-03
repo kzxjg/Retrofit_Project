@@ -15,12 +15,12 @@ def _whole_number(name, default):
     return int(raw)
 
 
-# The load balancer connects to this port. App Runner and some platforms set PORT.
+# The port the container listens on. Some platforms set PORT.
 bind = f"0.0.0.0:{_whole_number('PORT', 8000)}"
 
 # Each request is short and CPU-bound. In a container, os.cpu_count() reports the
 # host's CPUs rather than the task's share, so set GUNICORN_WORKERS to about
-# 2 x vCPUs + 1 for the task size (3 suits a 1 vCPU ECS task).
+# 2 x vCPUs + 1 for the machine (3 suits 1 vCPU).
 workers = _whole_number("GUNICORN_WORKERS", 3)
 
 # Threaded workers: with the default "sync" class a worker serves one connection
@@ -37,7 +37,7 @@ graceful_timeout = 30
 max_requests = 1000
 max_requests_jitter = 100
 
-# Logs to stdout/stderr, which the container platform sends to CloudWatch Logs.
+# Logs to stdout/stderr, where `docker logs` shows them.
 accesslog = "-"
 errorlog = "-"
 

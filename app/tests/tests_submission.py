@@ -7,16 +7,14 @@ from django.conf import settings
 from django.core.cache import cache
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
-from .formspec import (
+from ..formspec import (
     ADVANCED_MODE, CRITERIA, FIELD_BY_ID, FIELDS, POSTAL_LETTERS, PROVINCE_ZONES, SIMPLE_MODE, ZONES,
     ZONE_OPTIONS, zones_for_postal_letter,
 )
 
 
-# Production settings refuse to load without a PostgreSQL configuration. Loading
-# the settings opens no connection, so these values need not point anywhere real.
-PRODUCTION_DB = {"DJANGO_DB_NAME": "retrofit", "DJANGO_DB_USER": "app", "DJANGO_DB_HOST": "db.invalid",
-                 "DJANGO_ALLOWED_HOSTS": "d1234abcd.cloudfront.net"}
+# Production settings refuse to load without the site's hostname.
+PRODUCTION_HOSTS = {"DJANGO_ALLOWED_HOSTS": "retrofit.example.com"}
 # A key that passes the strength check (50+ characters, many distinct ones). Test use only.
 STRONG_KEY = "test-only-9f2c7a1e4b8d0c3f6a5e2d1b7c9e0f4a8b3d6c2e1f5a7b9d"
 
@@ -64,8 +62,6 @@ def required_ids(answers):
 class ApiTests(TestCase):
     def setUp(self):
         cache.clear()  # rate-limit counts live in the cache
-        from .views import _reset_circuit_breaker
-        _reset_circuit_breaker()
 
     def post(self, answers):
         return self.client.post(
@@ -228,7 +224,7 @@ class ApiTests(TestCase):
                     self.assertIn("postal_code", self.error_fields(response))
 
     def test_hidden_answers_are_dropped_not_passed_on(self):
-        from .formspec import validate
+        from ..formspec import validate
         clean, errors = validate({**valid_answers(), "weights": {"nonsense": True}})
         self.assertEqual(errors, [])
         self.assertNotIn("weights", clean)
@@ -296,7 +292,7 @@ class ApiTests(TestCase):
 
     # ---- year built ----
     def test_the_generation_is_worked_out_from_the_year_that_was_typed(self):
-        from .formspec import YEAR_OPTIONS, validate
+        from ..formspec import YEAR_OPTIONS, validate
         expected = {
             1800: 0, 1940: 0, 1941: 1, 1996: 1, 1997: 2, 2010: 2,
             2011: 3, 2016: 3, 2017: 4, 2019: 4, 2020: 5,
@@ -373,7 +369,7 @@ class ApiTests(TestCase):
         self.assertEqual(post(at_limit.replace('"pad": "', '"pad": "x', 1)).status_code, 413)
 
     def test_field_count_limit_is_exact(self):
-        from .formspec import MAX_ANSWERS
+        from ..formspec import MAX_ANSWERS
         answers = valid_answers()
         at_limit = {**answers, **{f"extra_{i}": 1 for i in range(MAX_ANSWERS - len(answers))}}
         self.assertEqual(len(at_limit), MAX_ANSWERS)
@@ -383,7 +379,7 @@ class ApiTests(TestCase):
         self.assertEqual(errors, [{"field": "answers", "message": "Too many fields in the request."}])
 
     def test_error_list_is_capped(self):
-        from .formspec import MAX_ERRORS
+        from ..formspec import MAX_ERRORS
         response = self.post({f"unknown_{i}": 1 for i in range(MAX_ERRORS * 3)})
         self.assertEqual(len(response.json()["errors"]), MAX_ERRORS)
 
@@ -404,41 +400,6 @@ class ApiTests(TestCase):
         self.assertEqual(post_from("10.0.0.2"), 200)
         # a client cannot claim to be someone else with X-Forwarded-For
         self.assertEqual(post_from("10.0.0.1", HTTP_X_FORWARDED_FOR="203.0.113.9"), 429)
-
-    @override_settings(RATELIMIT_ENABLE=True, TRUSTED_PROXY_COUNT=1)
-    def test_rate_limit_behind_one_proxy_uses_the_address_it_appended(self):
-        limit = int(settings.RECOMMEND_RATE_LIMIT.split("/")[0])
-        body = json.dumps({"answers": valid_answers()})
-        alb = "10.0.0.1"  # every request arrives from the load balancer
-
-        def post_from(forwarded):
-            return self.client.post(
-                "/api/recommend", data=body, content_type="application/json",
-                REMOTE_ADDR=alb, HTTP_X_FORWARDED_FOR=forwarded,
-            ).status_code
-
-        for _ in range(limit):
-            self.assertEqual(post_from("198.51.100.7"), 200)
-        self.assertEqual(post_from("198.51.100.7"), 429)
-        # another visitor behind the same load balancer has their own allowance
-        self.assertEqual(post_from("198.51.100.8"), 200)
-        # a client cannot escape by prepending a fake address; the proxy's entry is last
-        self.assertEqual(post_from("203.0.113.9, 198.51.100.7"), 429)
-
-    def test_client_ip_picks_the_entry_from_the_outermost_trusted_proxy(self):
-        from django.test import RequestFactory
-        from .views import client_ip
-
-        def ip(xff, hops):
-            request = RequestFactory().post("/", REMOTE_ADDR="10.0.0.1", HTTP_X_FORWARDED_FOR=xff)
-            with self.settings(TRUSTED_PROXY_COUNT=hops):
-                return client_ip(None, request)
-
-        self.assertEqual(ip("1.1.1.1, 2.2.2.2", 0), "10.0.0.1")  # no proxy: header ignored
-        self.assertEqual(ip("1.1.1.1, 2.2.2.2", 1), "2.2.2.2")
-        self.assertEqual(ip("fake, 1.1.1.1, 2.2.2.2", 2), "1.1.1.1")  # CloudFront + ALB
-        self.assertEqual(ip("", 1), "10.0.0.1")  # header missing: fall back
-        self.assertEqual(ip("2.2.2.2", 2), "10.0.0.1")  # fewer entries than proxies: fall back
 
     # ---- exact limits ----
     def test_every_number_accepts_its_limits_and_rejects_just_past_them(self):
@@ -469,7 +430,7 @@ class ApiTests(TestCase):
 
     # ---- how accepted answers are stored ----
     def test_whole_number_answers_are_stored_as_whole_numbers(self):
-        from .formspec import validate
+        from ..formspec import validate
         for field in FIELDS:
             if not field.get("integer"):
                 continue
@@ -479,7 +440,7 @@ class ApiTests(TestCase):
                 self.assertIs(type(clean[field["id"]]), int)
 
     def test_zones_have_no_gaps_and_no_upper_limit_on_the_last(self):
-        from .formspec import ZONES, zone_for_hdd
+        from ..formspec import ZONES, zone_for_hdd
         for a, b in zip(ZONES, ZONES[1:]):
             self.assertEqual(a["hdd_max"], b["hdd_min"])
         self.assertIsNone(ZONES[-1]["hdd_max"])
@@ -584,14 +545,10 @@ class SettingsTests(SimpleTestCase):
         code = "import json, config.settings as s; print(json.dumps({k: getattr(s, k, None) for k in " \
                "['DEBUG','ALLOWED_HOSTS','SESSION_COOKIE_SECURE','CSRF_COOKIE_SECURE','SECURE_SSL_REDIRECT'," \
                "'SECURE_HSTS_SECONDS','SECURE_PROXY_SSL_HEADER','SECURE_HSTS_INCLUDE_SUBDOMAINS'," \
-               "'SECURE_HSTS_PRELOAD','CSRF_TRUSTED_ORIGINS','TRUSTED_PROXY_COUNT','RECOMMEND_RATE_LIMIT',]}))"
+               "'SECURE_HSTS_PRELOAD','CSRF_TRUSTED_ORIGINS','RECOMMEND_RATE_LIMIT',]}))"
         result = subprocess.run(
             [sys.executable, "-c", code], cwd=Path(settings.BASE_DIR), capture_output=True, text=True,
-            env={**clean, "DJANGO_SETTINGS_MODULE": "config.settings",
-                 # Production now requires a shared cache. Loading settings opens no
-                 # connection, so this URL need not point anywhere real.
-                 "DJANGO_REDIS_URL": "rediss://cache.example.internal:6379/0",
-                 **PRODUCTION_DB, **env},
+            env={**clean, "DJANGO_SETTINGS_MODULE": "config.settings", **PRODUCTION_HOSTS, **env},
         )
         return result
 
@@ -599,11 +556,6 @@ class SettingsTests(SimpleTestCase):
         result = self.settings_for(**env)
         self.assertEqual(result.returncode, 0, result.stderr[-500:])
         return json.loads(result.stdout)
-
-    def test_production_refuses_to_start_without_postgres(self):
-        result = self.settings_for(DJANGO_SECRET_KEY=STRONG_KEY, DJANGO_DB_NAME="")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("DJANGO_DB_NAME must be set", result.stderr)
 
     def test_debug_is_off_unless_asked_for(self):
         self.assertFalse(self.loaded(DJANGO_SECRET_KEY=STRONG_KEY)["DEBUG"])
@@ -642,13 +594,12 @@ class SettingsTests(SimpleTestCase):
         result = subprocess.run(
             [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "WARNING"],
             cwd=Path(settings.BASE_DIR), capture_output=True, text=True,
-            env={**clean, **PRODUCTION_DB, "DJANGO_SECRET_KEY": STRONG_KEY,
-                 "DJANGO_REDIS_URL": "rediss://cache.example.internal:6379/0"},
+            env={**clean, **PRODUCTION_HOSTS, "DJANGO_SECRET_KEY": STRONG_KEY},
         )
         self.assertEqual(result.returncode, 0, result.stdout[-800:] + result.stderr[-800:])
 
     def test_number_settings_with_a_typo_stop_startup_with_a_clear_message(self):
-        for name in ("DJANGO_TRUSTED_PROXY_COUNT", "DJANGO_SECURE_HSTS_SECONDS"):
+        for name in ("DJANGO_SECURE_HSTS_SECONDS",):
             for value in ("abc", "-1", "1.5", "²"):
                 with self.subTest(name=name, value=value):
                     result = self.settings_for(DJANGO_SECRET_KEY=STRONG_KEY, **{name: value})
@@ -682,7 +633,7 @@ class SettingsTests(SimpleTestCase):
         self.assertFalse(s["SECURE_HSTS_INCLUDE_SUBDOMAINS"])
         self.assertFalse(s["SECURE_HSTS_PRELOAD"])
 
-    def test_the_ssl_redirect_can_be_turned_off_behind_a_proxy_that_does_it(self):
+    def test_the_ssl_redirect_can_be_turned_off(self):
         self.assertFalse(self.loaded(DJANGO_SECRET_KEY=STRONG_KEY, DJANGO_SECURE_SSL_REDIRECT="0")["SECURE_SSL_REDIRECT"])
 
     def test_csrf_trusted_origins_are_split_and_trimmed(self):
@@ -694,12 +645,7 @@ class SettingsTests(SimpleTestCase):
         s = self.loaded(DJANGO_SECRET_KEY=STRONG_KEY)
         self.assertTrue(s["SESSION_COOKIE_SECURE"] and s["CSRF_COOKIE_SECURE"] and s["SECURE_SSL_REDIRECT"])
         self.assertEqual(s["SECURE_HSTS_SECONDS"], 31536000)
-        self.assertIsNone(s["SECURE_PROXY_SSL_HEADER"])  # forwarded headers are not trusted by default
-
-    def test_forwarded_headers_are_trusted_only_when_asked(self):
-        s = self.loaded(DJANGO_SECRET_KEY=STRONG_KEY, DJANGO_TRUST_PROXY_HEADERS="1",
-                        DJANGO_ORIGIN_VERIFY_SECRET="test-origin-verify-secret")
-        self.assertEqual(s["SECURE_PROXY_SSL_HEADER"], ["HTTP_X_FORWARDED_PROTO", "https"])
+        self.assertIsNone(s["SECURE_PROXY_SSL_HEADER"])  # forwarded headers are never trusted
 
     def test_allowed_hosts_are_split_and_trimmed(self):
         s = self.loaded(DJANGO_DEBUG="1", DJANGO_ALLOWED_HOSTS=" a.example , b.example,, ")
@@ -714,13 +660,6 @@ class SettingsTests(SimpleTestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("DJANGO_ALLOWED_HOSTS", result.stderr)
 
-    def test_the_cloudfront_address_works_until_there_is_a_domain_and_both_can_be_listed(self):
-        s = self.loaded(DJANGO_SECRET_KEY=STRONG_KEY, DJANGO_ALLOWED_HOSTS="d1234abcd.cloudfront.net")
-        self.assertEqual(s["ALLOWED_HOSTS"], ["d1234abcd.cloudfront.net"])
-        s = self.loaded(DJANGO_SECRET_KEY=STRONG_KEY,
-                        DJANGO_ALLOWED_HOSTS="retrofit.example.com, d1234abcd.cloudfront.net, .example.org")
-        self.assertEqual(s["ALLOWED_HOSTS"], ["retrofit.example.com", "d1234abcd.cloudfront.net", ".example.org"])
-
     def test_hostnames_that_are_not_hostnames_are_refused(self):
         # "*" would accept any Host header; a URL or path would never match one.
         for value in ("*", "retrofit.example.com,*", "https://retrofit.example.com", "retrofit.example.com/api"):
@@ -730,28 +669,6 @@ class SettingsTests(SimpleTestCase):
                                                DJANGO_ALLOWED_HOSTS=value)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("is not a hostname", result.stderr)
-
-    def test_the_https_header_can_be_cloudfronts_until_there_is_a_domain(self):
-        trust = {"DJANGO_SECRET_KEY": STRONG_KEY, "DJANGO_TRUST_PROXY_HEADERS": "1",
-                 "DJANGO_ORIGIN_VERIFY_SECRET": "test-origin-verify-secret"}
-        for value, expected in (("", "HTTP_X_FORWARDED_PROTO"), ("X-Forwarded-Proto", "HTTP_X_FORWARDED_PROTO"),
-                                ("CloudFront-Forwarded-Proto", "HTTP_CLOUDFRONT_FORWARDED_PROTO"),
-                                ("cloudfront-forwarded-proto", "HTTP_CLOUDFRONT_FORWARDED_PROTO")):
-            with self.subTest(value=value):
-                s = self.loaded(DJANGO_PROXY_SSL_HEADER=value, **trust)
-                self.assertEqual(s["SECURE_PROXY_SSL_HEADER"], [expected, "https"])
-
-    def test_only_the_two_known_https_headers_can_be_chosen(self):
-        for value in ("X-Forwarded-Ssl", "Host", "HTTP_X_FORWARDED_PROTO"):
-            with self.subTest(value=value):
-                result = self.settings_for(DJANGO_SECRET_KEY=STRONG_KEY, DJANGO_TRUST_PROXY_HEADERS="1",
-                                           DJANGO_PROXY_SSL_HEADER=value)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("DJANGO_PROXY_SSL_HEADER", result.stderr)
-
-    def test_the_https_header_is_ignored_unless_proxy_headers_are_trusted(self):
-        s = self.loaded(DJANGO_SECRET_KEY=STRONG_KEY, DJANGO_PROXY_SSL_HEADER="CloudFront-Forwarded-Proto")
-        self.assertIsNone(s["SECURE_PROXY_SSL_HEADER"])
 
 
 @override_settings(RATELIMIT_ENABLE=False)
@@ -796,7 +713,7 @@ class EndpointMethodTests(TestCase):
         self.assertEqual(self.client.post("/api/recommend", data=body, content_type="application/json").status_code, 422)
 
     def test_negative_zero_is_stored_as_plain_zero(self):
-        from .formspec import validate
+        from ..formspec import validate
         clean, errors = validate({**valid_answers(), "budget": -0.0})
         self.assertEqual(errors, [])
         self.assertEqual(str(clean["budget"]), "0.0")
@@ -834,7 +751,7 @@ class WholeNumberTests(TestCase):
                     self.assertIn(field["id"], self.fields_in_error(response))
 
     def test_integers_are_still_accepted_and_kept_as_integers(self):
-        from .formspec import validate
+        from ..formspec import validate
         clean, errors = validate({**valid_answers(), "year_built": 1985})
         self.assertEqual(errors, [])
         self.assertIs(type(clean["year_built"]), int)
@@ -855,7 +772,7 @@ class CrossCheckTests(TestCase):
         self.assertIn("(0 to 10000000)", self.errors(self.post(budget=-1))[0]["message"])
 
     def test_a_climate_zone_answer_is_also_stored_as_its_id(self):
-        from .formspec import validate
+        from ..formspec import validate
         clean, errors = validate(valid_answers())
         self.assertEqual(errors, [])
         self.assertEqual(clean["zone_id"], "zone5")
@@ -870,7 +787,7 @@ class CurrentYearTests(SimpleTestCase):
     def test_limits_move_forward_on_new_year_without_mutating_the_shared_spec(self):
         from datetime import date
         from unittest import mock
-        from . import formspec
+        from .. import formspec
 
         class NextYear(date):
             @classmethod

@@ -5,8 +5,8 @@ import re
 from django.test import SimpleTestCase, override_settings
 from hypothesis import HealthCheck, given, settings, strategies as st
 
-from .formspec import CRITERIA_IDS, FIELD_BY_ID, FIELDS, MAX_ERRORS, SAFE_KEY_RE, _visible, validate
-from .tests import valid_answers
+from ..formspec import CRITERIA_IDS, FIELD_BY_ID, FIELDS, MAX_ERRORS, SAFE_KEY_RE, _visible, validate
+from .tests_submission import valid_answers
 
 settings.register_profile(
     "retrofit", max_examples=300, deadline=None,
@@ -15,16 +15,13 @@ settings.register_profile(
 settings.load_profile("retrofit")
 
 KNOWN_IDS = list(FIELD_BY_ID)
-DERIVED_IDS = {"year_of_construction", "zone_id"}  # added by validate(), never sent
+DERIVED_IDS = {"year_of_construction", "zone_id"}
 POSTAL_STORED = re.compile(r"[A-Z][0-9][A-Z] [0-9][A-Z][0-9]")
 
-# Integers too big to turn into a float (over about 309 digits). JSON allows
-# them and Python reads them, but st.integers() alone almost never makes one.
+
 huge_ints = st.integers(min_value=2**1024, max_value=10**400) | st.integers(min_value=-(10**400), max_value=-(2**1024))
 
 # Any value JSON can carry: null, true/false, integers of any size, floats
-# (including huge and tiny ones), text with any characters, and lists and
-# objects nested inside each other.
 scalars = (
     st.none() | st.booleans() | st.integers() | huge_ints
     | st.floats(allow_nan=False, allow_infinity=False) | st.text()
@@ -35,9 +32,7 @@ json_values = st.recursive(
     max_leaves=15,
 )
 
-# Values that look a little like real answers, so more of them get past the
-# first checks and reach the deeper rules: real option text, numbers near the
-# limits, and weight objects with random parts.
+# Values that look a little like real answers, so more of them get past the validator
 option_text = st.sampled_from(sorted({o for f in FIELDS for o in f.get("options", [])}))
 weights = st.fixed_dictionaries({c: st.integers(-5, 105) | json_values for c in CRITERIA_IDS}) | st.dictionaries(
     st.sampled_from(CRITERIA_IDS) | st.text(max_size=8), st.integers(-5, 105) | json_values, max_size=8,
@@ -56,9 +51,8 @@ almost_valid_answers = st.dictionaries(
 ).map(lambda changes: {**valid_answers(), **changes})
 
 # 3. Combinations that random values almost never hit on their own: a postal code of the right
-# shape but with non-Latin digits, a zone of the wrong type, and advanced mode with odd weights.
 postal_letter = st.sampled_from("ABCEGHJKLMNPRSTVWXYZ")
-any_digit = st.characters(categories=["Nd"])  # 0-9, and also non-Latin digits
+any_digit = st.characters(categories=["Nd"])
 odd_postal_answers = st.tuples(postal_letter, any_digit, postal_letter, any_digit, postal_letter, any_digit).map(
     lambda p: {"postal_code": "{}{}{} {}{}{}".format(*p)}
 )
@@ -75,7 +69,6 @@ any_answers = random_answers | almost_valid_answers | targeted_answers
 
 
 def assert_clean_value_is_safe(test, fid, value):
-    """Rule 2: whatever validate() accepts has the shape the rest of the app expects."""
     if fid in DERIVED_IDS:
         test.assertIsInstance(value, str)
         return
@@ -115,7 +108,7 @@ class ValidateFuzzTests(SimpleTestCase):
         for error in errors:
             self.assertEqual(set(error), {"field", "message"})
             self.assertIsInstance(error["message"], str)
-            # an error names a real question, the whole request, or a safe-looking key
+
             self.assertTrue(
                 error["field"] in KNOWN_IDS or error["field"] == "answers"
                 or SAFE_KEY_RE.fullmatch(error["field"]),
@@ -136,7 +129,6 @@ class ValidateFuzzTests(SimpleTestCase):
         for fid, value in clean.items():
             assert_clean_value_is_safe(self, fid, value)
         if not errors:
-            # a submission with no errors has every required question that is shown
             for field in FIELDS:
                 if field["required"] and _visible(field, answers):
                     self.assertIn(field["id"], clean)
@@ -150,7 +142,7 @@ class ValidateFuzzTests(SimpleTestCase):
 
     @given(st.dictionaries(st.sampled_from(KNOWN_IDS) | st.text(min_size=1, max_size=8), st.integers(), min_size=90, max_size=120))
     def test_large_submissions_are_judged_or_refused_whole(self, answers):
-        from .formspec import MAX_ANSWERS
+        from ..formspec import MAX_ANSWERS
         clean, errors = validate(answers)
         if len(answers) > MAX_ANSWERS:
             self.assertEqual(clean, {})
@@ -159,7 +151,6 @@ class ValidateFuzzTests(SimpleTestCase):
 
 @override_settings(RATELIMIT_ENABLE=False)
 class EndpointFuzzTests(SimpleTestCase):
-    """Rule 4: whatever arrives, /api/recommend answers with one of its planned codes."""
 
     PLANNED = {200, 413, 415, 422, 429}
 
